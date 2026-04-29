@@ -1,4 +1,4 @@
-# 数据存储模块 - MySQL数据库操作
+# 数据存储模块 - 支持 SQLite 和 MySQL 双模式
 import os
 import logging
 from typing import Dict, List, Any, Optional, Tuple
@@ -11,22 +11,22 @@ import numpy as np
 from sqlalchemy import create_engine, text, MetaData, Table, select, and_, or_
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import SQLAlchemyError
-import pymysql
 
 logger = logging.getLogger(__name__)
 
 
 class DataStorage:
-    """人口普查数据存储管理器"""
+    """人口普查数据存储管理器 - 支持 SQLite 和 MySQL 双模式"""
     
     def __init__(self, db_config: Optional[Dict[str, Any]] = None):
         """
         初始化数据存储管理器
         
         Args:
-            db_config: 数据库配置字典，包含 host, port, user, password, database 等
+            db_config: 数据库配置字典，包含 db_type 等
         """
         self.db_config = db_config or self._get_default_config()
+        self.db_type = self.db_config.get('db_type', 'sqlite').lower()
         self.engine = None
         self.Session = None
         self.metadata = None
@@ -35,32 +35,71 @@ class DataStorage:
     
     def _get_default_config(self) -> Dict[str, Any]:
         """获取默认数据库配置"""
-        return {
-            'host': os.getenv('DB_HOST', 'localhost'),
-            'port': int(os.getenv('DB_PORT', 3306)),
-            'user': os.getenv('DB_USER', 'root'),
-            'password': os.getenv('DB_PASSWORD', ''),
-            'database': os.getenv('DB_NAME', 'population_census'),
-            'charset': 'utf8mb4'
-        }
+        try:
+            from config import Config
+            return {
+                'db_type': Config.DatabaseConfig.DB_TYPE,
+                'sqlite_path': Config.DatabaseConfig.SQLite_DB_PATH,
+                'host': Config.DatabaseConfig.HOST,
+                'port': Config.DatabaseConfig.PORT,
+                'user': Config.DatabaseConfig.USER,
+                'password': Config.DatabaseConfig.PASSWORD,
+                'database': Config.DatabaseConfig.DATABASE,
+                'charset': Config.DatabaseConfig.CHARSET
+            }
+        except ImportError:
+            return {
+                'db_type': 'sqlite',
+                'sqlite_path': os.path.join(os.path.dirname(__file__), '..', 'data', 'population_census.db'),
+                'host': 'localhost',
+                'port': 3306,
+                'user': 'root',
+                'password': '',
+                'database': 'population_census',
+                'charset': 'utf8mb4'
+            }
+    
+    def _get_connection_url(self) -> str:
+        """获取数据库连接URL"""
+        if self.db_type == 'sqlite':
+            sqlite_path = self.db_config.get('sqlite_path')
+            if not sqlite_path:
+                sqlite_path = os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)), 
+                    '..', 'data', 'population_census.db'
+                )
+            os.makedirs(os.path.dirname(sqlite_path), exist_ok=True)
+            return f"sqlite:///{sqlite_path}"
+        else:
+            return (
+                f"mysql+pymysql://{self.db_config['user']}:{self.db_config['password']}"
+                f"@{self.db_config['host']}:{self.db_config['port']}/{self.db_config['database']}"
+                f"?charset={self.db_config.get('charset', 'utf8mb4')}"
+            )
     
     def _connect(self) -> None:
         """建立数据库连接"""
         try:
-            connection_url = (
-                f"mysql+pymysql://{self.db_config['user']}:{self.db_config['password']}"
-                f"@{self.db_config['host']}:{self.db_config['port']}/{self.db_config['database']}"
-                f"?charset={self.db_config['charset']}"
-            )
+            connection_url = self._get_connection_url()
+            logger.info(f"连接数据库类型: {self.db_type}")
+            logger.info(f"连接URL: {connection_url.replace(self.db_config.get('password', ''), '***') if self.db_config.get('password') else connection_url}")
             
-            self.engine = create_engine(
-                connection_url,
-                pool_size=10,
-                max_overflow=20,
-                pool_timeout=30,
-                pool_recycle=3600,
-                echo=False
-            )
+            if self.db_type == 'sqlite':
+                self.engine = create_engine(
+                    connection_url,
+                    echo=False,
+                    connect_args={'check_same_thread': False}
+                )
+                self._init_sqlite_database()
+            else:
+                self.engine = create_engine(
+                    connection_url,
+                    pool_size=10,
+                    max_overflow=20,
+                    pool_timeout=30,
+                    pool_recycle=3600,
+                    echo=False
+                )
             
             self.Session = sessionmaker(bind=self.engine)
             self.metadata = MetaData()
@@ -71,6 +110,83 @@ class DataStorage:
         except Exception as e:
             logger.error(f"数据库连接失败: {e}")
             raise
+    
+    def _init_sqlite_database(self) -> None:
+        """初始化 SQLite 数据库表结构"""
+        try:
+            from config import SQLITE_INIT_SQL
+            init_sql = SQLITE_INIT_SQL
+        except ImportError:
+            init_sql = """
+            CREATE TABLE IF NOT EXISTS regions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                region_code VARCHAR(20) UNIQUE NOT NULL,
+                region_name VARCHAR(100) NOT NULL,
+                parent_code VARCHAR(20),
+                region_level VARCHAR(20) DEFAULT 'province',
+                longitude REAL,
+                latitude REAL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            
+            CREATE TABLE IF NOT EXISTS population_data (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                region_id INTEGER NOT NULL,
+                year INTEGER NOT NULL,
+                population_total INTEGER,
+                household_registration_pop INTEGER,
+                permanent_resident_pop INTEGER,
+                age_0_14 INTEGER,
+                age_15_64 INTEGER,
+                age_65_plus INTEGER,
+                male_population INTEGER,
+                female_population INTEGER,
+                urban_population INTEGER,
+                rural_population INTEGER,
+                dependency_ratio REAL,
+                aging_index REAL,
+                sex_ratio REAL,
+                urbanization_rate REAL,
+                data_source VARCHAR(100) DEFAULT 'import',
+                data_quality VARCHAR(20) DEFAULT 'medium',
+                is_estimated INTEGER DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(region_id, year),
+                FOREIGN KEY (region_id) REFERENCES regions(id)
+            );
+            
+            CREATE TABLE IF NOT EXISTS crawl_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                spider_name VARCHAR(100) NOT NULL,
+                region_code VARCHAR(20),
+                year INTEGER,
+                status VARCHAR(20) DEFAULT 'success',
+                records_processed INTEGER DEFAULT 0,
+                error_message TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            """
+        
+        with self.engine.connect() as conn:
+            for statement in init_sql.split(';'):
+                statement = statement.strip()
+                if statement:
+                    try:
+                        conn.execute(text(statement))
+                    except Exception as e:
+                        logger.warning(f"执行SQL语句时出错（可能已存在）: {e}")
+            conn.commit()
+        
+        logger.info("SQLite 数据库表初始化完成")
+    
+    def _get_now_function(self) -> str:
+        """获取当前时间函数名"""
+        if self.db_type == 'sqlite':
+            return "datetime('now')"
+        else:
+            return "NOW()"
     
     @contextmanager
     def get_session(self):
@@ -90,13 +206,14 @@ class DataStorage:
         """测试数据库连接"""
         try:
             with self.engine.connect() as conn:
-                result = conn.execute(text("SELECT 1"))
+                if self.db_type == 'sqlite':
+                    result = conn.execute(text("SELECT 1"))
+                else:
+                    result = conn.execute(text("SELECT 1"))
                 return result.scalar() == 1
         except Exception as e:
             logger.error(f"连接测试失败: {e}")
             return False
-    
-    # ========== 地区数据操作 ==========
     
     def get_all_regions(self) -> pd.DataFrame:
         """获取所有地区信息"""
@@ -130,16 +247,23 @@ class DataStorage:
         Returns:
             地区ID
         """
-        query = text("""
-            INSERT INTO regions (region_code, region_name, parent_code, region_level, longitude, latitude)
-            VALUES (:code, :name, :parent_code, :level, :lon, :lat)
-            ON DUPLICATE KEY UPDATE
-                region_name = VALUES(region_name),
-                parent_code = VALUES(parent_code),
-                region_level = VALUES(region_level),
-                longitude = VALUES(longitude),
-                latitude = VALUES(latitude)
-        """)
+        if self.db_type == 'sqlite':
+            query = text("""
+                INSERT OR REPLACE INTO regions (region_code, region_name, parent_code, region_level, longitude, latitude, updated_at)
+                VALUES (:code, :name, :parent_code, :level, :lon, :lat, datetime('now'))
+            """)
+        else:
+            query = text("""
+                INSERT INTO regions (region_code, region_name, parent_code, region_level, longitude, latitude)
+                VALUES (:code, :name, :parent_code, :level, :lon, :lat)
+                ON DUPLICATE KEY UPDATE
+                    region_name = VALUES(region_name),
+                    parent_code = VALUES(parent_code),
+                    region_level = VALUES(region_level),
+                    longitude = VALUES(longitude),
+                    latitude = VALUES(latitude),
+                    updated_at = NOW()
+            """)
         
         with self.engine.begin() as conn:
             result = conn.execute(query, {
@@ -151,15 +275,11 @@ class DataStorage:
                 'lat': region_data.get('latitude')
             })
             
-            # 获取或查询ID
-            if result.lastrowid:
+            if self.db_type == 'sqlite' and result.lastrowid:
                 return result.lastrowid
             else:
-                # 已存在，查询ID
                 region = self.get_region_by_code(region_data.get('region_code'))
                 return region['id'] if region else 0
-    
-    # ========== 人口数据操作 ==========
     
     def insert_population_data(
         self,
@@ -178,7 +298,6 @@ class DataStorage:
         """
         stats = {'inserted': 0, 'updated': 0, 'skipped': 0}
         
-        # 确保DataFrame包含必要的列
         required_cols = ['region_name', 'year']
         for col in required_cols:
             if col not in data.columns:
@@ -187,11 +306,9 @@ class DataStorage:
         total_records = len(data)
         logger.info(f"准备插入 {total_records} 条人口数据")
         
-        # 按批次处理
         for i in range(0, total_records, batch_size):
             batch = data.iloc[i:i + batch_size].copy()
             
-            # 获取或创建地区信息
             for idx, row in batch.iterrows():
                 region_name = row.get('region_name')
                 region_code = row.get('region_code')
@@ -200,7 +317,6 @@ class DataStorage:
                     stats['skipped'] += 1
                     continue
                 
-                # 获取或创建地区ID
                 region_id = self._get_or_create_region_id(region_name, region_code)
                 if not region_id:
                     stats['skipped'] += 1
@@ -208,13 +324,11 @@ class DataStorage:
                 
                 batch.at[idx, '_region_id'] = region_id
             
-            # 过滤掉无法获取地区ID的记录
             batch = batch[batch['_region_id'].notna()].copy()
             
             if len(batch) == 0:
                 continue
             
-            # 准备插入数据
             insert_data = []
             for _, row in batch.iterrows():
                 insert_data.append({
@@ -239,10 +353,8 @@ class DataStorage:
                     'is_estimated': int(row.get('is_estimated', 0))
                 })
             
-            # 执行插入（使用ON DUPLICATE KEY UPDATE）
             with self.engine.begin() as conn:
                 for record in insert_data:
-                    # 检查是否已存在
                     check_query = text("""
                         SELECT id FROM population_data 
                         WHERE region_id = :region_id AND year = :year
@@ -253,52 +365,95 @@ class DataStorage:
                     }).fetchone()
                     
                     if existing:
-                        # 更新
-                        update_query = text("""
-                            UPDATE population_data SET
-                                population_total = :population_total,
-                                household_registration_pop = :household_registration_pop,
-                                permanent_resident_pop = :permanent_resident_pop,
-                                age_0_14 = :age_0_14,
-                                age_15_64 = :age_15_64,
-                                age_65_plus = :age_65_plus,
-                                male_population = :male_population,
-                                female_population = :female_population,
-                                urban_population = :urban_population,
-                                rural_population = :rural_population,
-                                dependency_ratio = :dependency_ratio,
-                                aging_index = :aging_index,
-                                sex_ratio = :sex_ratio,
-                                urbanization_rate = :urbanization_rate,
-                                data_source = :data_source,
-                                data_quality = :data_quality,
-                                is_estimated = :is_estimated,
-                                updated_at = NOW()
-                            WHERE region_id = :region_id AND year = :year
-                        """)
+                        if self.db_type == 'sqlite':
+                            update_query = text("""
+                                UPDATE population_data SET
+                                    population_total = :population_total,
+                                    household_registration_pop = :household_registration_pop,
+                                    permanent_resident_pop = :permanent_resident_pop,
+                                    age_0_14 = :age_0_14,
+                                    age_15_64 = :age_15_64,
+                                    age_65_plus = :age_65_plus,
+                                    male_population = :male_population,
+                                    female_population = :female_population,
+                                    urban_population = :urban_population,
+                                    rural_population = :rural_population,
+                                    dependency_ratio = :dependency_ratio,
+                                    aging_index = :aging_index,
+                                    sex_ratio = :sex_ratio,
+                                    urbanization_rate = :urbanization_rate,
+                                    data_source = :data_source,
+                                    data_quality = :data_quality,
+                                    is_estimated = :is_estimated,
+                                    updated_at = datetime('now')
+                                WHERE region_id = :region_id AND year = :year
+                            """)
+                        else:
+                            update_query = text("""
+                                UPDATE population_data SET
+                                    population_total = :population_total,
+                                    household_registration_pop = :household_registration_pop,
+                                    permanent_resident_pop = :permanent_resident_pop,
+                                    age_0_14 = :age_0_14,
+                                    age_15_64 = :age_15_64,
+                                    age_65_plus = :age_65_plus,
+                                    male_population = :male_population,
+                                    female_population = :female_population,
+                                    urban_population = :urban_population,
+                                    rural_population = :rural_population,
+                                    dependency_ratio = :dependency_ratio,
+                                    aging_index = :aging_index,
+                                    sex_ratio = :sex_ratio,
+                                    urbanization_rate = :urbanization_rate,
+                                    data_source = :data_source,
+                                    data_quality = :data_quality,
+                                    is_estimated = :is_estimated,
+                                    updated_at = NOW()
+                                WHERE region_id = :region_id AND year = :year
+                            """)
                         conn.execute(update_query, record)
                         stats['updated'] += 1
                     else:
-                        # 插入
-                        insert_query = text("""
-                            INSERT INTO population_data (
-                                region_id, year, population_total,
-                                household_registration_pop, permanent_resident_pop,
-                                age_0_14, age_15_64, age_65_plus,
-                                male_population, female_population,
-                                urban_population, rural_population,
-                                dependency_ratio, aging_index, sex_ratio, urbanization_rate,
-                                data_source, data_quality, is_estimated
-                            ) VALUES (
-                                :region_id, :year, :population_total,
-                                :household_registration_pop, :permanent_resident_pop,
-                                :age_0_14, :age_15_64, :age_65_plus,
-                                :male_population, :female_population,
-                                :urban_population, :rural_population,
-                                :dependency_ratio, :aging_index, :sex_ratio, :urbanization_rate,
-                                :data_source, :data_quality, :is_estimated
-                            )
-                        """)
+                        if self.db_type == 'sqlite':
+                            insert_query = text("""
+                                INSERT INTO population_data (
+                                    region_id, year, population_total,
+                                    household_registration_pop, permanent_resident_pop,
+                                    age_0_14, age_15_64, age_65_plus,
+                                    male_population, female_population,
+                                    urban_population, rural_population,
+                                    dependency_ratio, aging_index, sex_ratio, urbanization_rate,
+                                    data_source, data_quality, is_estimated
+                                ) VALUES (
+                                    :region_id, :year, :population_total,
+                                    :household_registration_pop, :permanent_resident_pop,
+                                    :age_0_14, :age_15_64, :age_65_plus,
+                                    :male_population, :female_population,
+                                    :urban_population, :rural_population,
+                                    :dependency_ratio, :aging_index, :sex_ratio, :urbanization_rate,
+                                    :data_source, :data_quality, :is_estimated
+                                )
+                            """)
+                        else:
+                            insert_query = text("""
+                                INSERT INTO population_data (
+                                    region_id, year, population_total,
+                                    household_registration_pop, permanent_resident_pop,
+                                    age_0_14, age_15_64, age_65_plus,
+                                    male_population, female_population,
+                                    urban_population, rural_population,
+                                    dependency_ratio, aging_index, sex_ratio, urbanization_rate,
+                                    data_source, data_quality, is_estimated
+                                ) VALUES (
+                                    :region_id, :year, :population_total,
+                                    :household_registration_pop, :permanent_resident_pop,
+                                    :age_0_14, :age_15_64, :age_65_plus,
+                                    :male_population, :female_population,
+                                    :urban_population, :rural_population,
+                                    :dependency_ratio, :aging_index, :sex_ratio, :urbanization_rate,
+                                    :data_source, :data_quality, :is_estimated
+                                )
+                            """)
                         conn.execute(insert_query, record)
                         stats['inserted'] += 1
             
@@ -309,25 +464,20 @@ class DataStorage:
     
     def _get_or_create_region_id(self, region_name: str, region_code: str = None) -> Optional[int]:
         """获取或创建地区ID"""
-        # 先按编码查找
         if region_code:
             region = self.get_region_by_code(region_code)
             if region:
                 return region['id']
         
-        # 按名称查找
         region = self.get_region_by_name(region_name)
         if region:
             return region['id']
         
-        # 创建新地区
         return self.insert_region({
             'region_code': region_code,
             'region_name': region_name,
             'region_level': 'province'
         })
-    
-    # ========== 数据查询 ==========
     
     def get_population_data(
         self,
@@ -348,7 +498,6 @@ class DataStorage:
         Returns:
             包含结果的DataFrame
         """
-        # 构建查询条件
         conditions = []
         params = {}
         
@@ -366,9 +515,7 @@ class DataStorage:
             conditions.append("p.year <= :end_year")
             params['end_year'] = end_year
         
-        # 构建查询列
         if columns:
-            # 映射列名到实际查询
             col_mapping = {
                 'region_name': 'r.region_name',
                 'region_code': 'r.region_code',
@@ -398,7 +545,6 @@ class DataStorage:
                 p.dependency_ratio, p.aging_index, p.sex_ratio, p.urbanization_rate
             """
         
-        # 构建完整查询
         query = f"""
             SELECT {select_str}
             FROM population_data p
@@ -426,19 +572,21 @@ class DataStorage:
     def get_statistics(self) -> Dict[str, Any]:
         """获取数据库统计信息"""
         with self.engine.connect() as conn:
-            # 地区数量
             region_count = conn.execute(text("SELECT COUNT(*) FROM regions")).scalar()
             
-            # 人口数据记录数
             pop_count = conn.execute(text("SELECT COUNT(*) FROM population_data")).scalar()
             
-            # 年份范围
-            year_range = conn.execute(text("""
-                SELECT MIN(year) as min_year, MAX(year) as max_year 
-                FROM population_data
-            """)).mappings().fetchone()
+            if self.db_type == 'sqlite':
+                year_range = conn.execute(text("""
+                    SELECT MIN(year) as min_year, MAX(year) as max_year 
+                    FROM population_data
+                """)).mappings().fetchone()
+            else:
+                year_range = conn.execute(text("""
+                    SELECT MIN(year) as min_year, MAX(year) as max_year 
+                    FROM population_data
+                """)).mappings().fetchone()
             
-            # 各地区记录数
             region_stats = pd.read_sql("""
                 SELECT r.region_name, COUNT(*) as record_count
                 FROM population_data p
@@ -457,8 +605,6 @@ class DataStorage:
             'region_statistics': region_stats.to_dict('records')
         }
     
-    # ========== 数据导出 ==========
-    
     def export_to_csv(self, filepath: str, **kwargs) -> str:
         """导出所有数据到CSV"""
         df = self.get_population_data(**kwargs)
@@ -473,8 +619,6 @@ class DataStorage:
         logger.info(f"数据已导出到: {filepath}")
         return filepath
     
-    # ========== 爬取日志 ==========
-    
     def log_crawl(
         self,
         spider_name: str,
@@ -485,15 +629,26 @@ class DataStorage:
         year: int = None
     ) -> int:
         """记录爬取日志"""
-        query = text("""
-            INSERT INTO crawl_logs (
-                spider_name, region_code, year, status,
-                records_processed, error_message, created_at
-            ) VALUES (
-                :spider_name, :region_code, :year, :status,
-                :records_processed, :error_message, NOW()
-            )
-        """)
+        if self.db_type == 'sqlite':
+            query = text("""
+                INSERT INTO crawl_logs (
+                    spider_name, region_code, year, status,
+                    records_processed, error_message, created_at
+                ) VALUES (
+                    :spider_name, :region_code, :year, :status,
+                    :records_processed, :error_message, datetime('now')
+                )
+            """)
+        else:
+            query = text("""
+                INSERT INTO crawl_logs (
+                    spider_name, region_code, year, status,
+                    records_processed, error_message, created_at
+                ) VALUES (
+                    :spider_name, :region_code, :year, :status,
+                    :records_processed, :error_message, NOW()
+                )
+            """)
         
         with self.engine.begin() as conn:
             result = conn.execute(query, {
@@ -519,7 +674,6 @@ class DataStorage:
         self.close()
 
 
-# 便捷函数
 def import_population_data(
     data: pd.DataFrame,
     db_config: Optional[Dict[str, Any]] = None
