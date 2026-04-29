@@ -1,0 +1,517 @@
+{% extends "base.html" %}
+
+{% block title %}综合仪表盘 - 人口普查数据可视化分析系统{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <h2 class="mb-0">
+            <i class="fa fa-dashboard"></i> 综合仪表盘
+        </h2>
+        <p class="text-muted mt-1">查看特定地区和年份的详细人口数据</p>
+    </div>
+</div>
+
+<!-- 筛选器 -->
+<div class="filter-panel mb-4">
+    <div class="row g-3">
+        <div class="col-md-4">
+            <label class="form-label">选择地区</label>
+            <select id="regionSelect" class="form-select">
+                <option value="">加载中...</option>
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label">选择年份</label>
+            <select id="yearSelect" class="form-select">
+                <option value="">加载中...</option>
+            </select>
+        </div>
+        <div class="col-md-3 d-flex align-items-end">
+            <button id="queryBtn" class="btn btn-primary w-100">
+                <i class="fa fa-search"></i> 查询
+            </button>
+        </div>
+        <div class="col-md-2 d-flex align-items-end">
+            <button id="exportDashboardBtn" class="btn btn-success w-100">
+                <i class="fa fa-download"></i> 导出报表
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- 加载状态 -->
+<div id="loadingState" class="text-center py-5">
+    <div class="spinner-border text-primary" role="status">
+        <span class="visually-hidden">加载中...</span>
+    </div>
+    <p class="mt-3 text-muted">请选择地区和年份进行查询</p>
+</div>
+
+<!-- 仪表盘内容 -->
+<div id="dashboardContent" style="display: none;">
+    <!-- 指标卡片 -->
+    <div class="row mb-4" id="dashboardStats">
+        <!-- 动态加载 -->
+    </div>
+
+    <!-- 第一行图表 -->
+    <div class="row">
+        <!-- 年龄结构饼图 -->
+        <div class="col-xl-4 col-lg-6 mb-4">
+            <div class="card h-100">
+                <div class="card-header">
+                    <i class="fa fa-pie-chart"></i> 年龄结构分布
+                </div>
+                <div class="card-body">
+                    <div id="ageStructureChart" class="chart-container small"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 性别结构饼图 -->
+        <div class="col-xl-4 col-lg-6 mb-4">
+            <div class="card h-100">
+                <div class="card-header">
+                    <i class="fa fa-pie-chart"></i> 性别结构分布
+                </div>
+                <div class="card-body">
+                    <div id="genderStructureChart" class="chart-container small"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 城乡结构饼图 -->
+        <div class="col-xl-4 col-lg-6 mb-4">
+            <div class="card h-100">
+                <div class="card-header">
+                    <i class="fa fa-pie-chart"></i> 城乡结构分布
+                </div>
+                <div class="card-body">
+                    <div id="urbanStructureChart" class="chart-container small"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 第二行图表 -->
+    <div class="row">
+        <!-- 人口金字塔 -->
+        <div class="col-xl-6 mb-4">
+            <div class="card h-100">
+                <div class="card-header">
+                    <i class="fa fa-area-chart"></i> 人口金字塔
+                </div>
+                <div class="card-body">
+                    <div id="pyramidChart" class="chart-container"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 历史趋势 -->
+        <div class="col-xl-6 mb-4">
+            <div class="card h-100">
+                <div class="card-header">
+                    <i class="fa fa-line-chart"></i> 历史趋势分析
+                </div>
+                <div class="card-body">
+                    <div id="historyTrendChart" class="chart-container"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    let ageChart, genderChart, urbanChart, pyramidChart, historyChart;
+    let currentData = null;
+
+    $(document).ready(function() {
+        initSelects();
+        initCharts();
+        bindEvents();
+    });
+
+    function initSelects() {
+        // 加载地区
+        $.get(API_BASE + '/api/regions')
+            .done(function(response) {
+                if (response.success) {
+                    let options = '<option value="">请选择地区</option>';
+                    response.data.forEach(function(region) {
+                        options += `<option value="${region}">${region}</option>`;
+                    });
+                    $('#regionSelect').html(options);
+                }
+            });
+
+        // 加载年份
+        $.get(API_BASE + '/api/years')
+            .done(function(response) {
+                if (response.success) {
+                    let options = '<option value="">请选择年份</option>';
+                    response.data.reverse().forEach(function(year) {
+                        options += `<option value="${year}">${year}年</option>`;
+                    });
+                    $('#yearSelect').html(options);
+                }
+            });
+    }
+
+    function initCharts() {
+        ageChart = echarts.init(document.getElementById('ageStructureChart'));
+        genderChart = echarts.init(document.getElementById('genderStructureChart'));
+        urbanChart = echarts.init(document.getElementById('urbanStructureChart'));
+        pyramidChart = echarts.init(document.getElementById('pyramidChart'));
+        historyChart = echarts.init(document.getElementById('historyTrendChart'));
+
+        window.addEventListener('resize', function() {
+            ageChart.resize();
+            genderChart.resize();
+            urbanChart.resize();
+            pyramidChart.resize();
+            historyChart.resize();
+        });
+    }
+
+    function bindEvents() {
+        $('#queryBtn').click(function() {
+            loadDashboardData();
+        });
+
+        $('#exportDashboardBtn').click(function() {
+            exportDashboard();
+        });
+
+        // 地区或年份改变时
+        $('#regionSelect, #yearSelect').change(function() {
+            // 可以自动查询或等待用户点击
+        });
+    }
+
+    function loadDashboardData() {
+        const region = $('#regionSelect').val();
+        const year = $('#yearSelect').val();
+
+        if (!region || !year) {
+            showToast('请选择地区和年份', 'warning');
+            return;
+        }
+
+        showLoading('正在加载数据...');
+
+        // 并行请求数据
+        $.when(
+            $.get(API_BASE + '/api/chart/pyramid', { region: region, year: year }),
+            $.get(API_BASE + '/api/chart/structure', { region: region, year: year, type: 'age' }),
+            $.get(API_BASE + '/api/chart/structure', { region: region, year: year, type: 'gender' }),
+            $.get(API_BASE + '/api/chart/structure', { region: region, year: year, type: 'urban' }),
+            $.get(API_BASE + '/api/chart/trend', { regions: region, metric: 'population_total' })
+        ).done(function(pyramidData, ageData, genderData, urbanData, trendData) {
+            hideLoading();
+
+            if (!pyramidData[0].success) {
+                showToast('未找到该地区该年份的数据', 'error');
+                return;
+            }
+
+            currentData = {
+                pyramid: pyramidData[0].data,
+                age: ageData[0].data,
+                gender: genderData[0].data,
+                urban: urbanData[0].data,
+                trend: trendData[0].data
+            };
+
+            renderStatsCards(currentData.pyramid.summary);
+            renderPieCharts(currentData);
+            renderPyramidChart(currentData.pyramid);
+            renderHistoryChart(currentData.trend);
+
+            $('#loadingState').hide();
+            $('#dashboardContent').show();
+
+        }).fail(function() {
+            hideLoading();
+            showToast('加载数据失败，请稍后重试', 'error');
+        });
+    }
+
+    function renderStatsCards(summary) {
+        const html = `
+            <div class="col-xl-2 col-md-4 col-sm-6">
+                <div class="stat-card primary">
+                    <div class="stat-value text-primary">${formatPopulation(summary.total_population)}</div>
+                    <div class="stat-label">总人口</div>
+                </div>
+            </div>
+            <div class="col-xl-2 col-md-4 col-sm-6">
+                <div class="stat-card info">
+                    <div class="stat-value text-info">${formatPopulation(summary.male_total)}</div>
+                    <div class="stat-label">男性人口</div>
+                </div>
+            </div>
+            <div class="col-xl-2 col-md-4 col-sm-6">
+                <div class="stat-card warning">
+                    <div class="stat-value text-warning">${formatPopulation(summary.female_total)}</div>
+                    <div class="stat-label">女性人口</div>
+                </div>
+            </div>
+            <div class="col-xl-2 col-md-4 col-sm-6">
+                <div class="stat-card success">
+                    <div class="stat-value text-success">${summary.sex_ratio ? summary.sex_ratio.toFixed(2) : '-'}</div>
+                    <div class="stat-label">性别比（女=100）</div>
+                </div>
+            </div>
+            <div class="col-xl-2 col-md-4 col-sm-6">
+                <div class="stat-card danger">
+                    <div class="stat-value text-danger">${summary.urbanization_rate ? summary.urbanization_rate.toFixed(2) + '%' : '-'}</div>
+                    <div class="stat-label">城镇化率</div>
+                </div>
+            </div>
+            <div class="col-xl-2 col-md-4 col-sm-6">
+                <div class="stat-card primary">
+                    <div class="stat-value text-primary">${$('#yearSelect').val()}年</div>
+                    <div class="stat-label">数据年份</div>
+                </div>
+            </div>
+        `;
+
+        $('#dashboardStats').html(html);
+    }
+
+    function renderPieCharts(data) {
+        // 年龄结构
+        if (data.age.labels) {
+            const ageOption = {
+                tooltip: {
+                    trigger: 'item',
+                    formatter: '{b}: {c}人 ({d}%)'
+                },
+                series: [{
+                    type: 'pie',
+                    radius: ['40%', '70%'],
+                    avoidLabelOverlap: false,
+                    itemStyle: {
+                        borderRadius: 10,
+                        borderColor: '#fff',
+                        borderWidth: 2
+                    },
+                    label: {
+                        show: true,
+                        formatter: '{b}\n{d}%'
+                    },
+                    data: data.age.labels.map((label, i) => ({
+                        name: label,
+                        value: data.age.values[i],
+                        itemStyle: { color: data.age.colors[i] }
+                    }))
+                }]
+            };
+            ageChart.setOption(ageOption);
+        }
+
+        // 性别结构
+        if (data.gender.labels) {
+            const genderOption = {
+                tooltip: {
+                    trigger: 'item',
+                    formatter: '{b}: {c}人 ({d}%)'
+                },
+                series: [{
+                    type: 'pie',
+                    radius: ['40%', '70%'],
+                    itemStyle: {
+                        borderRadius: 10,
+                        borderColor: '#fff',
+                        borderWidth: 2
+                    },
+                    label: {
+                        show: true,
+                        formatter: '{b}\n{d}%'
+                    },
+                    data: data.gender.labels.map((label, i) => ({
+                        name: label,
+                        value: data.gender.values[i],
+                        itemStyle: { color: data.gender.colors[i] }
+                    }))
+                }]
+            };
+            genderChart.setOption(genderOption);
+        }
+
+        // 城乡结构
+        if (data.urban.labels) {
+            const urbanOption = {
+                tooltip: {
+                    trigger: 'item',
+                    formatter: '{b}: {c}人 ({d}%)'
+                },
+                series: [{
+                    type: 'pie',
+                    radius: ['40%', '70%'],
+                    itemStyle: {
+                        borderRadius: 10,
+                        borderColor: '#fff',
+                        borderWidth: 2
+                    },
+                    label: {
+                        show: true,
+                        formatter: '{b}\n{d}%'
+                    },
+                    data: data.urban.labels.map((label, i) => ({
+                        name: label,
+                        value: data.urban.values[i],
+                        itemStyle: { color: data.urban.colors[i] }
+                    }))
+                }]
+            };
+            urbanChart.setOption(urbanOption);
+        }
+    }
+
+    function renderPyramidChart(data) {
+        const option = {
+            tooltip: {
+                trigger: 'axis',
+                axisPointer: {
+                    type: 'shadow'
+                },
+                formatter: function(params) {
+                    let result = params[0].name + '<br/>';
+                    params.forEach(function(item) {
+                        const value = Math.abs(item.value);
+                        result += item.marker + item.seriesName + ': ' + formatPopulation(value) + '<br/>';
+                    });
+                    return result;
+                }
+            },
+            legend: {
+                data: ['男性', '女性'],
+                top: 0
+            },
+            grid: {
+                left: '3%',
+                right: '4%',
+                bottom: '3%',
+                top: '10%',
+                containLabel: true
+            },
+            xAxis: [
+                {
+                    type: 'value',
+                    axisLabel: {
+                        formatter: function(value) {
+                            return (Math.abs(value) / 10000).toFixed(0) + '万';
+                        }
+                    }
+                }
+            ],
+            yAxis: {
+                type: 'category',
+                data: data.age_groups
+            },
+            series: [
+                {
+                    name: '男性',
+                    type: 'bar',
+                    stack: 'Total',
+                    itemStyle: {
+                        color: '#1f77b4'
+                    },
+                    data: data.male.map(v => -v),
+                    label: {
+                        show: true,
+                        position: 'left',
+                        formatter: function(params) {
+                            return (Math.abs(params.value) / 10000).toFixed(1) + '万';
+                        }
+                    }
+                },
+                {
+                    name: '女性',
+                    type: 'bar',
+                    stack: 'Total',
+                    itemStyle: {
+                        color: '#ff7f0e'
+                    },
+                    data: data.female,
+                    label: {
+                        show: true,
+                        position: 'right',
+                        formatter: function(params) {
+                            return (params.value / 10000).toFixed(1) + '万';
+                        }
+                    }
+                }
+            ]
+        };
+
+        pyramidChart.setOption(option);
+    }
+
+    function renderHistoryChart(data) {
+        const option = {
+            tooltip: {
+                trigger: 'axis',
+                formatter: function(params) {
+                    return params[0].axisValue + '年<br/>' +
+                           params[0].marker + '总人口: ' + formatPopulation(params[0].value);
+                }
+            },
+            grid: {
+                left: '3%',
+                right: '4%',
+                bottom: '3%',
+                top: '10%',
+                containLabel: true
+            },
+            xAxis: {
+                type: 'category',
+                data: data.years,
+                axisLabel: {
+                    rotate: 45
+                }
+            },
+            yAxis: {
+                type: 'value',
+                axisLabel: {
+                    formatter: function(value) {
+                        return (value / 10000).toFixed(0) + '万';
+                    }
+                }
+            },
+            series: [{
+                type: 'line',
+                smooth: true,
+                symbol: 'circle',
+                symbolSize: 8,
+                lineStyle: {
+                    width: 3,
+                    color: '#1f77b4'
+                },
+                areaStyle: {
+                    color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                        { offset: 0, color: 'rgba(31, 119, 180, 0.3)' },
+                        { offset: 1, color: 'rgba(31, 119, 180, 0.05)' }
+                    ])
+                },
+                data: data.series[0]?.data || []
+            }]
+        };
+
+        historyChart.setOption(option);
+    }
+
+    function exportDashboard() {
+        if (!currentData) {
+            showToast('请先查询数据', 'warning');
+            return;
+        }
+
+        showToast('导出功能开发中...', 'info');
+    }
+</script>
+{% endblock %}

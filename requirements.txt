@@ -1,0 +1,36 @@
+# 人口普查数据可视化分析系统 - 依赖库
+
+# 爬虫框架
+Scrapy>=2.8.0
+requests>=2.28.0
+beautifulsoup4>=4.11.0
+lxml>=4.9.0
+
+# 数据处理
+pandas>=1.5.0
+numpy>=1.23.0
+
+# 数据库
+mysql-connector-python>=8.0.0
+pymysql>=1.0.0
+sqlalchemy>=1.4.0
+
+# 可视化
+matplotlib>=3.6.0
+plotly>=5.11.0
+seaborn>=0.12.0
+
+# Web框架
+Flask>=2.2.0
+Flask-CORS>=3.0.0
+
+# 定时任务
+APScheduler>=3.9.0
+
+# 报表导出
+openpyxl>=3.0.0
+reportlab>=3.6.0
+pillow>=9.0.0
+
+# 其他
+python-dotenv>=0.21.0
