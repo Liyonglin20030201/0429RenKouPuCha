@@ -1,0 +1,417 @@
+{% extends "base.html" %}
+
+{% block title %}数据导出 - 人口普查数据可视化分析系统{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <h2 class="mb-0">
+            <i class="fa fa-download"></i> 数据导出
+        </h2>
+        <p class="text-muted mt-1">导出人口普查数据为各种格式</p>
+    </div>
+</div>
+
+<!-- 导出选项 -->
+<div class="row">
+    <div class="col-xl-6 mb-4">
+        <div class="card">
+            <div class="card-header">
+                <i class="fa fa-cogs"></i> 导出设置
+            </div>
+            <div class="card-body">
+                <form id="exportForm">
+                    <!-- 导出格式 -->
+                    <div class="mb-4">
+                        <label class="form-label fw-bold">导出格式</label>
+                        <div class="row g-3">
+                            <div class="col-md-3">
+                                <div class="card card-option text-center p-3 border-primary">
+                                    <div class="mb-2">
+                                        <i class="fa fa-file-text-o fa-2x text-primary"></i>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="radio" name="format" id="formatCsv" value="csv" checked>
+                                        <label class="form-check-label" for="formatCsv">CSV</label>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="card card-option text-center p-3">
+                                    <div class="mb-2">
+                                        <i class="fa fa-file-excel-o fa-2x text-success"></i>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="radio" name="format" id="formatExcel" value="excel">
+                                        <label class="form-check-label" for="formatExcel">Excel</label>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="card card-option text-center p-3">
+                                    <div class="mb-2">
+                                        <i class="fa fa-file-code-o fa-2x text-info"></i>
+                                    </div>
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="radio" name="format" id="formatJson" value="json">
+                                        <label class="form-check-label" for="formatJson">JSON</label>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 选择地区 -->
+                    <div class="mb-4">
+                        <label class="form-label fw-bold">选择地区（留空则导出所有地区）</label>
+                        <select id="exportRegions" class="form-select" multiple>
+                            <!-- 动态加载 -->
+                        </select>
+                        <small class="text-muted">按住Ctrl键可多选</small>
+                    </div>
+
+                    <!-- 年份范围 -->
+                    <div class="mb-4">
+                        <label class="form-label fw-bold">年份范围</label>
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label">起始年份</label>
+                                <select id="exportStartYear" class="form-select">
+                                    <option value="">不限制</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">结束年份</label>
+                                <select id="exportEndYear" class="form-select">
+                                    <option value="">不限制</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 选择字段 -->
+                    <div class="mb-4">
+                        <label class="form-label fw-bold">选择导出字段</label>
+                        <div class="row g-2">
+                            <div class="col-md-6">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="fields" value="region_name" checked>
+                                    <label class="form-check-label">地区名称</label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="fields" value="year" checked>
+                                    <label class="form-check-label">年份</label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="fields" value="population_total" checked>
+                                    <label class="form-check-label">总人口</label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="fields" value="household_registration_pop">
+                                    <label class="form-check-label">户籍人口</label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="fields" value="permanent_resident_pop">
+                                    <label class="form-check-label">常住人口</label>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="fields" value="male_population" checked>
+                                    <label class="form-check-label">男性人口</label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="fields" value="female_population" checked>
+                                    <label class="form-check-label">女性人口</label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="fields" value="urban_population">
+                                    <label class="form-check-label">城镇人口</label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="fields" value="rural_population">
+                                    <label class="form-check-label">乡村人口</label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="fields" value="urbanization_rate" checked>
+                                    <label class="form-check-label">城镇化率</label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 导出按钮 -->
+                    <div class="d-grid gap-2">
+                        <button type="button" class="btn btn-primary btn-lg" id="exportBtn">
+                            <i class="fa fa-download"></i> 开始导出
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- 导出历史 -->
+    <div class="col-xl-6 mb-4">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span><i class="fa fa-history"></i> 导出历史</span>
+                <button class="btn btn-sm btn-outline-secondary" id="refreshHistoryBtn">
+                    <i class="fa fa-refresh"></i> 刷新
+                </button>
+            </div>
+            <div class="card-body">
+                <div id="exportHistory">
+                    <div class="text-center text-muted py-5">
+                        <i class="fa fa-history fa-3x mb-3"></i>
+                        <p>暂无导出记录</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 快速统计 -->
+        <div class="card mt-4">
+            <div class="card-header">
+                <i class="fa fa-info-circle"></i> 数据概览
+            </div>
+            <div class="card-body">
+                <div id="dataOverview">
+                    <div class="text-center text-muted py-3">
+                        <i class="fa fa-spinner fa-spin"></i> 加载中...
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 导出进度模态框 -->
+<div class="modal fade" id="exportProgressModal" tabindex="-1" data-bs-backdrop="static">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">
+                    <i class="fa fa-spinner fa-spin"></i> 正在导出数据
+                </h5>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <div class="progress" style="height: 25px;">
+                        <div class="progress-bar progress-bar-striped progress-bar-animated" 
+                             id="exportProgressBar" style="width: 0%;">
+                            0%
+                        </div>
+                    </div>
+                </div>
+                <p class="text-muted text-center" id="exportStatusText">准备中...</p>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    let exportHistory = [];
+
+    $(document).ready(function() {
+        initSelects();
+        loadDataOverview();
+        bindEvents();
+    });
+
+    function initSelects() {
+        // 加载地区
+        $.get(API_BASE + '/api/regions')
+            .done(function(response) {
+                if (response.success) {
+                    let options = '';
+                    response.data.forEach(function(region) {
+                        options += `<option value="${region}">${region}</option>`;
+                    });
+                    $('#exportRegions').html(options);
+                    $('#exportRegions').select2({
+                        placeholder: '选择地区（可选）',
+                        allowClear: true,
+                        width: '100%'
+                    });
+                }
+            });
+
+        // 加载年份
+        $.get(API_BASE + '/api/years')
+            .done(function(response) {
+                if (response.success) {
+                    let options = '<option value="">不限制</option>';
+                    response.data.forEach(function(year) {
+                        options += `<option value="${year}">${year}年</option>`;
+                    });
+                    $('#exportStartYear').html(options);
+                    $('#exportEndYear').html(options);
+                    
+                    // 默认选择所有年份
+                    const years = response.data;
+                    if (years.length > 0) {
+                        $('#exportStartYear').val(years[0]);
+                        $('#exportEndYear').val(years[years.length - 1]);
+                    }
+                }
+            });
+    }
+
+    function bindEvents() {
+        // 格式选择卡片点击
+        $('.card-option').click(function() {
+            $(this).siblings().removeClass('border-primary');
+            $(this).addClass('border-primary');
+            $(this).find('input[type="radio"]').prop('checked', true);
+        });
+
+        // 导出按钮
+        $('#exportBtn').click(function() {
+            doExport();
+        });
+
+        // 刷新历史
+        $('#refreshHistoryBtn').click(function() {
+            loadExportHistory();
+        });
+    }
+
+    function loadDataOverview() {
+        $.get(API_BASE + '/api/data/summary')
+            .done(function(response) {
+                if (response.success && response.summary) {
+                    const s = response.summary;
+                    const html = `
+                        <div class="row g-3">
+                            <div class="col-6">
+                                <div class="stat-card primary p-2">
+                                    <div class="small text-muted">总记录数</div>
+                                    <div class="fw-bold">${s.total_records?.toLocaleString() || '-'}</div>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="stat-card success p-2">
+                                    <div class="small text-muted">地区数量</div>
+                                    <div class="fw-bold">${s.regions_count || '-'}</div>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="stat-card warning p-2">
+                                    <div class="small text-muted">年度数据</div>
+                                    <div class="fw-bold">${s.years_count || '-'}</div>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="stat-card info p-2">
+                                    <div class="small text-muted">年份范围</div>
+                                    <div class="fw-bold">${s.year_range?.min || '-'} - ${s.year_range?.max || '-'}</div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    $('#dataOverview').html(html);
+                }
+            });
+    }
+
+    function doExport() {
+        const format = $('input[name="format"]:checked').val();
+        const regions = $('#exportRegions').val();
+        const startYear = $('#exportStartYear').val();
+        const endYear = $('#exportEndYear').val();
+        const fields = $('input[name="fields"]:checked').map(function() { return $(this).val(); }).get();
+
+        // 显示进度模态框
+        const progressModal = new bootstrap.Modal(document.getElementById('exportProgressModal'));
+        progressModal.show();
+
+        // 模拟进度
+        let progress = 0;
+        const progressInterval = setInterval(function() {
+            progress += Math.random() * 15;
+            if (progress > 90) progress = 90;
+            
+            $('#exportProgressBar').css('width', progress + '%').text(Math.round(progress) + '%');
+            $('#exportStatusText').text('正在处理数据...');
+        }, 500);
+
+        // 执行导出
+        $.post(API_BASE + '/api/data/export', {
+            format: format,
+            regions: regions ? regions.join(',') : '',
+            start_year: startYear,
+            end_year: endYear
+        })
+        .done(function(response) {
+            clearInterval(progressInterval);
+            
+            $('#exportProgressBar').css('width', '100%').text('100%');
+            $('#exportStatusText').text('导出完成！');
+
+            if (response.success) {
+                // 添加到历史
+                exportHistory.unshift({
+                    timestamp: new Date().toLocaleString('zh-CN'),
+                    format: format.toUpperCase(),
+                    filepath: response.data.filepath,
+                    status: 'success'
+                });
+
+                setTimeout(function() {
+                    progressModal.hide();
+                    showToast('数据导出成功！文件已保存到: ' + response.data.filepath, 'success');
+                    loadExportHistory();
+                }, 1000);
+            } else {
+                setTimeout(function() {
+                    progressModal.hide();
+                    showToast(response.message || '导出失败', 'error');
+                }, 1000);
+            }
+        })
+        .fail(function() {
+            clearInterval(progressInterval);
+            progressModal.hide();
+            showToast('网络错误，请稍后重试', 'error');
+        });
+    }
+
+    function loadExportHistory() {
+        if (exportHistory.length === 0) {
+            $('#exportHistory').html(`
+                <div class="text-center text-muted py-5">
+                    <i class="fa fa-history fa-3x mb-3"></i>
+                    <p>暂无导出记录</p>
+                </div>
+            `);
+            return;
+        }
+
+        let html = '<div class="list-group">';
+        exportHistory.forEach(function(item, index) {
+            html += `
+                <div class="list-group-item">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <h6 class="mb-1">
+                                <span class="badge bg-primary">${item.format}</span>
+                                ${item.timestamp}
+                            </h6>
+                            <small class="text-muted">${item.filepath}</small>
+                        </div>
+                        <div>
+                            <span class="badge bg-success">成功</span>
+                        </div>
+                    </div>
+                </div>
+            `;
+        });
+        html += '</div>';
+
+        $('#exportHistory').html(html);
+    }
+</script>
+{% endblock %}
