@@ -1,0 +1,419 @@
+{% extends "base.html" %}
+
+{% block title %}趋势分析 - 人口普查数据可视化分析系统{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <h2 class="mb-0">
+            <i class="fa fa-line-chart"></i> 趋势分析
+        </h2>
+        <p class="text-muted mt-1">分析人口指标随时间的变化趋势</p>
+    </div>
+</div>
+
+<!-- 筛选器 -->
+<div class="filter-panel mb-4">
+    <div class="row g-3">
+        <div class="col-md-3">
+            <label class="form-label">选择指标</label>
+            <select id="metricSelect" class="form-select">
+                <option value="population_total">总人口</option>
+                <option value="household_registration_pop">户籍人口</option>
+                <option value="permanent_resident_pop">常住人口</option>
+                <option value="urbanization_rate">城镇化率</option>
+                <option value="sex_ratio">性别比</option>
+                <option value="aging_index">老龄化指数</option>
+                <option value="dependency_ratio">抚养比</option>
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label">选择地区（多选）</label>
+            <select id="regionSelect" class="form-select" multiple>
+                <!-- 动态加载 -->
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label">起始年份</label>
+            <select id="startYearSelect" class="form-select">
+                <!-- 动态加载 -->
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label">结束年份</label>
+            <select id="endYearSelect" class="form-select">
+                <!-- 动态加载 -->
+            </select>
+        </div>
+        <div class="col-md-2 d-flex align-items-end">
+            <button id="queryBtn" class="btn btn-primary w-100">
+                <i class="fa fa-search"></i> 查询
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- 图表区域 -->
+<div class="row">
+    <!-- 主趋势图 -->
+    <div class="col-12 mb-4">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>
+                    <i class="fa fa-line-chart"></i> <span id="chartTitle">人口趋势图</span>
+                </span>
+                <div class="btn-group" role="group">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="downloadChartBtn">
+                        <i class="fa fa-download"></i> 下载图表
+                    </button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div id="trendChart" class="chart-container large"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 数据表格 -->
+<div class="row">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header">
+                <i class="fa fa-table"></i> 数据详情
+                <button class="btn btn-sm btn-outline-primary float-end" id="exportTableBtn">
+                    <i class="fa fa-download"></i> 导出数据
+                </button>
+            </div>
+            <div class="card-body">
+                <div class="table-responsive">
+                    <table class="table table-striped table-hover" id="dataTable">
+                        <thead>
+                            <tr>
+                                <th>地区</th>
+                                <th>年份</th>
+                                <th>指标值</th>
+                            </tr>
+                        </thead>
+                        <tbody id="dataTableBody">
+                            <tr>
+                                <td colspan="3" class="text-center text-muted py-5">
+                                    <i class="fa fa-info-circle"></i> 请选择条件后点击查询
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    let trendChart;
+    let currentData = null;
+    let currentMetric = 'population_total';
+
+    const metricNames = {
+        'population_total': '总人口',
+        'household_registration_pop': '户籍人口',
+        'permanent_resident_pop': '常住人口',
+        'urbanization_rate': '城镇化率',
+        'sex_ratio': '性别比',
+        'aging_index': '老龄化指数',
+        'dependency_ratio': '抚养比'
+    };
+
+    $(document).ready(function() {
+        initSelects();
+        initChart();
+        bindEvents();
+    });
+
+    function initSelects() {
+        // 加载地区
+        $.get(API_BASE + '/api/regions')
+            .done(function(response) {
+                if (response.success) {
+                    let options = '';
+                    response.data.forEach(function(region) {
+                        options += `<option value="${region}">${region}</option>`;
+                    });
+                    $('#regionSelect').html(options);
+                    
+                    // 默认选中前3个
+                    $('#regionSelect').val(response.data.slice(0, 3));
+                    $('#regionSelect').select2({
+                        placeholder: '请选择地区',
+                        width: '100%'
+                    });
+                }
+            });
+
+        // 加载年份
+        $.get(API_BASE + '/api/years')
+            .done(function(response) {
+                if (response.success) {
+                    let startOptions = '';
+                    let endOptions = '';
+                    response.data.forEach(function(year) {
+                        startOptions += `<option value="${year}">${year}年</option>`;
+                        endOptions += `<option value="${year}">${year}年</option>`;
+                    });
+                    $('#startYearSelect').html(startOptions);
+                    $('#endYearSelect').html(endOptions);
+                    
+                    // 默认选择最近5年
+                    const years = response.data;
+                    if (years.length >= 5) {
+                        $('#startYearSelect').val(years[years.length - 5]);
+                        $('#endYearSelect').val(years[years.length - 1]);
+                    }
+                }
+            });
+    }
+
+    function initChart() {
+        trendChart = echarts.init(document.getElementById('trendChart'));
+        
+        window.addEventListener('resize', function() {
+            trendChart.resize();
+        });
+    }
+
+    function bindEvents() {
+        $('#queryBtn').click(function() {
+            loadTrendData();
+        });
+
+        $('#metricSelect').change(function() {
+            currentMetric = $(this).val();
+            $('#chartTitle').text(metricNames[currentMetric] + '趋势图');
+        });
+
+        $('#downloadChartBtn').click(function() {
+            if (trendChart) {
+                const url = trendChart.getDataURL({
+                    type: 'png',
+                    pixelRatio: 2,
+                    backgroundColor: '#fff'
+                });
+                const link = document.createElement('a');
+                link.download = `趋势图_${metricNames[currentMetric]}_${new Date().getTime()}.png`;
+                link.href = url;
+                link.click();
+            }
+        });
+
+        $('#exportTableBtn').click(function() {
+            exportTableData();
+        });
+    }
+
+    function loadTrendData() {
+        const metric = $('#metricSelect').val();
+        const regions = $('#regionSelect').val();
+        const startYear = $('#startYearSelect').val();
+        const endYear = $('#endYearSelect').val();
+
+        if (!regions || regions.length === 0) {
+            showToast('请至少选择一个地区', 'warning');
+            return;
+        }
+
+        if (parseInt(startYear) > parseInt(endYear)) {
+            showToast('起始年份不能大于结束年份', 'warning');
+            return;
+        }
+
+        showLoading('正在加载数据...');
+
+        $.get(API_BASE + '/api/chart/trend', {
+            regions: regions.join(','),
+            metric: metric,
+            start_year: startYear,
+            end_year: endYear
+        })
+        .done(function(response) {
+            hideLoading();
+
+            if (response.success) {
+                currentData = response.data;
+                renderChart(currentData, metric);
+                renderTable(currentData, metric);
+            } else {
+                showToast(response.message || '加载数据失败', 'error');
+            }
+        })
+        .fail(function() {
+            hideLoading();
+            showToast('网络错误，请稍后重试', 'error');
+        });
+    }
+
+    function renderChart(data, metric) {
+        const isPercentMetric = ['urbanization_rate', 'aging_index', 'dependency_ratio'].includes(metric);
+        const isRatioMetric = ['sex_ratio'].includes(metric);
+
+        const option = {
+            tooltip: {
+                trigger: 'axis',
+                formatter: function(params) {
+                    let result = params[0].axisValue + '年<br/>';
+                    params.forEach(function(item) {
+                        let value = item.value;
+                        let displayValue = '-';
+                        if (value !== null && value !== undefined) {
+                            if (isPercentMetric) {
+                                displayValue = value.toFixed(2) + '%';
+                            } else if (isRatioMetric) {
+                                displayValue = value.toFixed(2);
+                            } else {
+                                displayValue = formatPopulation(value);
+                            }
+                        }
+                        result += item.marker + item.seriesName + ': ' + displayValue + '<br/>';
+                    });
+                    return result;
+                }
+            },
+            legend: {
+                data: data.series.map(s => s.name),
+                top: 0
+            },
+            grid: {
+                left: '3%',
+                right: '4%',
+                bottom: '3%',
+                top: '10%',
+                containLabel: true
+            },
+            xAxis: {
+                type: 'category',
+                data: data.years,
+                axisLabel: {
+                    rotate: 45
+                }
+            },
+            yAxis: {
+                type: 'value',
+                axisLabel: {
+                    formatter: function(value) {
+                        if (isPercentMetric) {
+                            return value + '%';
+                        } else if (isRatioMetric) {
+                            return value;
+                        } else {
+                            return (value / 10000).toFixed(0) + '万';
+                        }
+                    }
+                }
+            },
+            dataZoom: [
+                {
+                    type: 'inside',
+                    start: 0,
+                    end: 100
+                },
+                {
+                    start: 0,
+                    end: 100
+                }
+            ],
+            series: data.series
+        };
+
+        trendChart.setOption(option);
+    }
+
+    function renderTable(data, metric) {
+        const metricName = metricNames[metric];
+        const isPercentMetric = ['urbanization_rate', 'aging_index', 'dependency_ratio'].includes(metric);
+
+        let html = '';
+        
+        // 整理数据为表格格式
+        const tableData = [];
+        data.series.forEach(function(series) {
+            series.data.forEach(function(value, index) {
+                if (value !== null && value !== undefined) {
+                    tableData.push({
+                        region: series.name,
+                        year: data.years[index],
+                        value: value
+                    });
+                }
+            });
+        });
+
+        // 按年份和地区排序
+        tableData.sort(function(a, b) {
+            if (a.year !== b.year) {
+                return b.year - a.year;
+            }
+            return a.region.localeCompare(b.region, 'zh-CN');
+        });
+
+        if (tableData.length === 0) {
+            html = `
+                <tr>
+                    <td colspan="3" class="text-center text-muted py-5">
+                        <i class="fa fa-info-circle"></i> 没有找到匹配的数据
+                    </td>
+                </tr>
+            `;
+        } else {
+            tableData.forEach(function(row) {
+                let displayValue;
+                if (isPercentMetric) {
+                    displayValue = row.value.toFixed(2) + '%';
+                } else if (metric === 'sex_ratio') {
+                    displayValue = row.value.toFixed(2);
+                } else {
+                    displayValue = formatPopulation(row.value);
+                }
+
+                html += `
+                    <tr>
+                        <td>${row.region}</td>
+                        <td>${row.year}年</td>
+                        <td>${displayValue}</td>
+                    </tr>
+                `;
+            });
+        }
+
+        $('#dataTableBody').html(html);
+    }
+
+    function exportTableData() {
+        if (!currentData) {
+            showToast('请先查询数据', 'warning');
+            return;
+        }
+
+        showLoading('正在导出数据...');
+
+        $.post(API_BASE + '/api/data/export', {
+            format: 'csv',
+            regions: $('#regionSelect').val().join(','),
+            start_year: $('#startYearSelect').val(),
+            end_year: $('#endYearSelect').val()
+        })
+        .done(function(response) {
+            hideLoading();
+            if (response.success) {
+                showToast('数据已导出到: ' + response.data.filepath, 'success');
+            } else {
+                showToast(response.message || '导出失败', 'error');
+            }
+        })
+        .fail(function() {
+            hideLoading();
+            showToast('网络错误，请稍后重试', 'error');
+        });
+    }
+</script>
+{% endblock %}
